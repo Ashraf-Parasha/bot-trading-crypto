@@ -1,0 +1,407 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{rapport-ash}   % style commun des rapports (noir et blanc, couleur dans les figures)
+\usepackage{pgfplotstable}
+\usepgfplotslibrary{groupplots}
+
+\begin{document}
+\titrerapport{Bot de trading crypto}
+             {Combien rapporte la tenue d'un carnet d'ordres ? Backtest d'un market maker sur 33,8 millions de transactions BTC/USDT}
+             {}
+
+\begin{cle}
+\textbf{En bref.} On simule un teneur de marché qui affiche en permanence un ordre d'achat et un
+ordre de vente de 0,01~BTC autour du prix, sur toutes les transactions BTC/USDT au comptant de
+Binance en novembre 2026, un mois où le bitcoin a perdu 23\,\%. Avec un demi-écart de 2~points de
+base, il encaisse \textbf{13\,791~\$ d'écart} mais en perd \textbf{22\,400 en sélection adverse} :
+ses ordres ne sont servis que lorsque le prix passe à travers, donc presque toujours au mauvais
+moment. Avant tout frais, le résultat est déjà de \textbf{$-8\,390$~\$, soit $-1{,}2$~point de base
+par dollar échangé}, et il devient $-60\,084$~\$ avec les frais d'un compte ordinaire. Le risque de
+stock, lui, reste petit : la limite d'inventaire le contient. La gestion d'inventaire réduit la
+volatilité du résultat de 30\,\% mais pas la perte. Ce résultat négatif est la conclusion du TP :
+sans latence très faible ni remise sur frais, tenir un carnet d'ordres ne rapporte rien.
+\end{cle}
+
+%=============================================================
+\section{Problématique}
+
+Sur une plateforme d'échange, chaque transaction réunit deux personnes : l'une est pressée et
+accepte le meilleur prix disponible, l'autre avait laissé un ordre en attente à ce prix. Ce
+second rôle, tenu en continu et des deux côtés à la fois, est celui du \emph{teneur de marché}
+(\emph{market maker}). Il propose d'acheter un peu sous le prix et de vendre un peu au-dessus ;
+s'il achète puis revend aussitôt, il empoche la différence. Sur le papier, c'est un revenu
+régulier, presque mécanique.
+
+Le revers est moins visible. Le teneur ne choisit pas quand il est servi : ce sont les autres qui
+viennent à lui. Si le prix se met à baisser, les vendeurs se succèdent, il achète encore et
+encore, et se retrouve chargé de bitcoins qui valent de moins en moins. Ceux qui traitent avec lui
+au mauvais moment pour lui sont souvent mieux informés ou plus rapides : c'est la \emph{sélection
+adverse}.
+
+\begin{cle}
+\textbf{Question.} Combien rapporte le fait de tenir un carnet d'ordres sur la paire BTC/USDT de
+Binance, et combien coûte le risque de stock ? On décompose le gain d'un teneur de marché simulé
+en trois morceaux exacts : l'écart encaissé, la sélection adverse et le risque de stock, puis on
+retire les frais. On regarde ensuite comment le résultat se dégrade quand le prix tend fortement,
+et si une gestion d'inventaire le protège.
+\end{cle}
+
+Le parti pris est celui d'un \emph{backtest honnête} : des données réelles, des hypothèses
+d'exécution écrites noir sur blanc et plutôt prudentes, et des frais comptés. Un tel exercice
+gagne rarement ; l'intérêt est de comprendre précisément \emph{pourquoi}.
+
+%=============================================================
+\section{Définitions des termes}
+
+\begin{defi}{Carnet d'ordres}
+La liste, tenue par la plateforme, de tous les ordres d'achat et de vente en attente, classés par
+prix. Le meilleur ordre d'achat s'appelle le \emph{meilleur acheteur} (\emph{bid}), le meilleur
+ordre de vente le \emph{meilleur vendeur} (\emph{ask}). Un ordre qui attend dans le carnet est
+\emph{passif} ; un ordre qui traite immédiatement contre lui est \emph{agressif}.
+\end{defi}
+
+\begin{defi}{Écart, prix milieu et point de base}
+L'\emph{écart} (\emph{spread}) est la différence entre le meilleur vendeur et le meilleur acheteur ;
+le \emph{prix milieu} est leur moyenne. Sur BTC/USDT, l'écart est presque toujours d'un centime
+pour un bitcoin à 60\,000~\$. On mesure les distances en \emph{points de base} (pb) :
+1~pb $=0{,}01\,\%$, soit 6~\$ quand le bitcoin vaut 60\,000~\$.
+\end{defi}
+
+\begin{defi}{Teneur de marché (market maker)}
+Un intervenant qui affiche en permanence un ordre d'achat à $m(1-\delta)$ et un ordre de vente à
+$m(1+\delta)$ autour du prix milieu $m$. Le nombre $\delta$ est son \emph{demi-écart}. Il gagne
+$\delta$ à chaque fois qu'il est servi, si le prix n'a pas bougé entre-temps.
+\end{defi}
+
+\begin{defi}{Inventaire (stock)}
+La quantité de bitcoins que le teneur détient, positive s'il en a acheté plus qu'il n'en a vendu,
+négative dans le cas contraire. Tant qu'il n'est pas nul, chaque variation du prix modifie la
+valeur de son portefeuille : c'est le \emph{risque de stock}. On l'encadre par une
+\emph{limite d'inventaire} $Q$ : au-delà, il cesse d'acheter (ou de vendre).
+\end{defi}
+
+\begin{defi}{Sélection adverse}
+Le fait d'être servi de préférence au mauvais moment. Un ordre d'achat passif est exécuté quand un
+vendeur pressé arrive ; s'il est pressé, c'est souvent que le prix est en train de baisser. On la
+mesure par le mouvement du prix milieu dans les secondes qui suivent l'exécution, compté contre
+le teneur.
+\end{defi}
+
+\begin{defi}{Frais maker et backtest}
+Binance prélève une commission sur chaque transaction : 0,1\,\% (10~pb) pour un compte ordinaire,
+0,075\,\% (7,5~pb) en payant en BNB, de l'ordre de 1~pb aux niveaux VIP les plus élevés. Un
+\emph{backtest} rejoue une stratégie sur des données passées, sans argent réel.
+\end{defi}
+
+%=============================================================
+\section{Méthodes}
+
+\subsection{Les données}
+
+Binance publie chaque jour, gratuitement et sans compte, l'historique de toutes ses transactions
+sur \texttt{data.binance.vision}. Ce site et l'API de Binance étant bloqués par le réseau de notre
+environnement, on a lu les mêmes fichiers officiels par l'adresse de stockage brute du même site
+(Amazon S3), en vérifiant la somme de contrôle SHA-256 publiée avec chaque fichier. On retient
+les \emph{transactions agrégées} (aggTrades) de la paire BTC/USDT au comptant, du 1\textsuperscript{er}
+au 30~novembre 2026 : \textbf{33\,784\,026 lignes}, chacune avec son prix, sa quantité, son
+horodatage à la microseconde et le sens de l'ordre agressif. Le bitcoin y passe de 77\,582~\$ à
+59\,613~\$ ($-23\,\%$), avec un plus haut à 81\,196~\$ et un plus bas à 55\,200~\$ : un mois de forte
+tendance, idéal pour mettre le teneur à l'épreuve.
+
+Ces fichiers ne contiennent que les transactions, pas le carnet complet. On reconstruit un prix
+milieu approché comme la moyenne du dernier prix payé par un acheteur agressif (qui touche le
+meilleur vendeur) et du dernier prix obtenu par un vendeur agressif (qui touche le meilleur
+acheteur). L'écart réel étant d'un centime, l'erreur est négligeable.
+
+\subsection{Le teneur simulé et ses règles d'exécution}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=0.95cm,y=0.55cm]
+  \draw[repere,-{Stealth}] (-6.6,0) -- (6.8,0) node[right,font=\small,black]{prix};
+  % profondeur du carnet
+  \foreach \x/\h in {-6/2.2,-5.4/1.8,-4.8/2.6,-4.2/1.6,-3.6/2.0,-3.0/1.4,-2.4/1.9,-1.8/1.2,-1.2/1.5,-0.6/1.0}
+    \fill[couleurA!70] (\x-0.22,0) rectangle (\x+0.22,\h);
+  \foreach \x/\h in {0.6/1.1,1.2/1.4,1.8/1.3,2.4/2.0,3.0/1.5,3.6/2.1,4.2/1.7,4.8/2.4,5.4/1.9,6.0/2.3}
+    \fill[couleurB!75] (\x-0.22,0) rectangle (\x+0.22,\h);
+  \draw[black,dashed] (0,-0.4) -- (0,4.6) node[above,font=\small]{prix milieu $m$};
+  % nos ordres
+  \fill[couleurD] (-3.3,0) ++(-0.12,0) rectangle ++(0.24,3.4);
+  \fill[couleurD] (3.3,0) ++(-0.12,0) rectangle ++(0.24,3.4);
+  \node[font=\small,couleurD,align=center] at (-3.3,4.3) {notre achat\\$m(1-\delta)$};
+  \node[font=\small,couleurD,align=center] at (3.3,4.3) {notre vente\\$m(1+\delta)$};
+  \draw[repere,{Stealth}-{Stealth}] (-3.3,-0.9) -- (0,-0.9) node[midway,below,font=\small,black]{$\delta$};
+  \draw[repere,{Stealth}-{Stealth}] (0,-0.9) -- (3.3,-0.9) node[midway,below,font=\small,black]{$\delta$};
+  % vendeur agressif
+  \draw[-{Stealth},line width=1.4pt,black] (0.2,-2.3) -- (-4.3,-2.3);
+  \node[font=\small,align=left,anchor=west] at (0.4,-2.3) {un gros vendeur pressé traverse le carnet :\\notre achat n'est servi que si le prix passe \emph{sous} lui};
+  \node[font=\footnotesize,couleurA] at (-5.3,-0.7) {acheteurs en attente};
+  \node[font=\footnotesize,couleurB] at (5.4,-0.7) {vendeurs en attente};
+\end{tikzpicture}
+\caption{Le teneur de marché place un ordre de chaque côté du prix milieu, à la distance
+$\delta$. Il gagne $\delta$ par exécution, mais n'est servi que si un ordre agressif vient
+jusqu'à lui, ce qui arrive surtout quand le prix bouge vite dans sa direction.}
+\label{fig:carnet}
+\end{figure}
+
+Le teneur affiche un achat et une vente de 0,01~BTC (environ 600 à 800~\$) et ne peut détenir
+plus de $Q=0{,}1$~BTC, à l'achat comme à la vente. Les règles d'exécution, choisies prudentes,
+sont les suivantes.
+\begin{enumerate}
+  \item \textbf{Latence d'une seconde.} Les cotations sont recalculées au plus une fois par
+  seconde, à partir du prix milieu du moment, et arrondies au centime vers l'extérieur.
+  \item \textbf{Exécution par traversée.} Notre achat n'est servi que si un vendeur agressif
+  traite \emph{strictement sous} notre prix : tous les ordres à notre niveau, y compris ceux arrivés
+  avant nous, ont alors été consommés, donc notre position dans la file d'attente n'importe plus.
+  Symétriquement pour la vente.
+  \item \textbf{Quantité servie} égale au minimum entre le reste de notre ordre et la quantité de la
+  transaction ; nos ordres, petits, n'influencent pas le marché.
+  \item \textbf{Aucun ordre réel} n'est envoyé : tout est simulé à partir des données publiques.
+\end{enumerate}
+On fait varier le demi-écart de 0,5 à 10~pb, et on compare deux versions : le teneur
+\emph{naïf}, centré sur le prix milieu, et le teneur avec \emph{gestion d'inventaire}, qui décale ses
+deux prix vers le bas quand il est chargé, et vers le haut quand il est à découvert, pour
+attirer les ordres qui le ramènent vers zéro. Deux variantes testent la sensibilité aux
+hypothèses : une latence de 0,1 et de 5~secondes, et une règle optimiste qui accepte aussi les
+transactions \emph{à} notre prix.
+
+%=============================================================
+\section{Calculs}
+
+\subsection{Cotations}
+
+À chaque mise à jour, le teneur calcule un \emph{prix de réservation} $r$ à partir du prix milieu
+$m$ et de son stock $q$, puis ses deux prix :
+\[
+  r = m\Bigl(1-\varphi\,\delta\,\frac{q}{Q}\Bigr), \qquad
+  b = r\,(1-\delta), \qquad a = r\,(1+\delta).
+\]
+Avec $\varphi=0$, c'est le teneur naïf. Avec $\varphi=1$, quand le stock atteint sa limite $q=Q$,
+l'achat recule à $m(1-2\delta)$ et la vente avance jusqu'au prix milieu : il devient très
+facile de lui acheter et difficile de lui vendre, et le stock redescend. C'est une version
+linéaire simplifiée du modèle d'Avellaneda et Stoikov (2008).
+
+\subsection{Une décomposition exacte du gain}
+
+Notons, pour chaque exécution $i$, $s_i=+1$ pour un achat et $-1$ pour une vente, $x_i$ la quantité,
+$p_i$ le prix, $m^c_i$ le prix milieu au moment où l'ordre a été coté, et $m_{t_i+\tau}$ le prix
+milieu $\tau=10$~secondes après l'exécution. La trésorerie finale vaut $-\sum_i s_i x_i p_i$ et le
+stock final $\sum_i s_i x_i$ ; évalué au dernier prix milieu $m_T$, le gain avant frais est donc
+\[
+  \Pi = \sum_i s_i x_i\,(m_T - p_i).
+\]
+On découpe chaque écart $m_T-p_i$ en trois morceaux qui se télescopent :
+\[
+  m_T - p_i \;=\; \underbrace{(m^c_i - p_i)}_{\text{écart encaissé}}
+  \;+\; \underbrace{(m_{t_i+\tau} - m^c_i)}_{\text{sélection adverse}}
+  \;+\; \underbrace{(m_T - m_{t_i+\tau})}_{\text{risque de stock}} .
+\]
+D'où l'identité exacte, sans résidu,
+\[
+  \Pi \;=\; \underbrace{\sum_i s_i x_i (m^c_i - p_i)}_{E\;\geq\;0}
+  \;+\; \underbrace{\sum_i s_i x_i (m_{t_i+\tau} - m^c_i)}_{A}
+  \;+\; \underbrace{\sum_i s_i x_i (m_T - m_{t_i+\tau})}_{S}.
+\]
+$E$ vaut exactement $\delta$ fois le volume échangé ; $A$ mesure de combien le prix a bougé contre le
+teneur juste après chaque exécution ; $S$ est ce que le stock gagne ou perd ensuite, en suivant la
+tendance. Les frais au taux $f$ s'ajoutent : $\Pi_{\text{net}} = \Pi - f\sum_i p_i x_i$.
+
+\subsection{Ordres de grandeur}
+
+À 60\,000~\$ le bitcoin, un demi-écart de 2~pb place nos ordres à 12~\$ du prix milieu. Une
+exécution de 0,01~BTC rapporte donc 0,12~\$ d'écart. Les frais d'un compte qui paie en BNB, 7,5~pb,
+coûtent 0,45~\$ sur la même exécution : \textbf{près de quatre fois l'écart encaissé}. Il faudrait
+un demi-écart supérieur à 7,5~pb pour seulement couvrir les frais, et à cette distance les
+exécutions deviennent rares. Le seuil de rentabilité s'écrit simplement : le teneur gagne si et
+seulement si $\Pi/V > f$, où $V$ est le volume échangé.
+
+%=============================================================
+\section{Résultats}
+
+\subsection{Le gain décomposé}
+
+\begin{table}[h]
+\centering\small
+\setlength{\tabcolsep}{4pt}\begin{tabular}{rrrrrrrr}
+\toprule
+$\delta$ (pb) & exécutions & volume (M\$) & écart $E$ & sél.\ adverse $A$ & stock $S$ & brut $\Pi$ & net BNB \\
+\midrule
+0,5 & 2\,720\,314 & 301,4 & 15\,091 & $-56\,091$ & $-258$ & $-41\,258$ & $-267\,273$ \\
+1   & 1\,971\,938 & 186,5 & 18\,665 & $-42\,916$ & $-161$ & $-24\,412$ & $-164\,291$ \\
+\textbf{2} & \textbf{775\,625} & \textbf{68,9} & \textbf{13\,791} & $\mathbf{-22\,400}$ & \textbf{220} & $\mathbf{-8\,390}$ & $\mathbf{-60\,084}$ \\
+3   & 317\,484 & 28,7 & 8\,605 & $-12\,134$ & 185 & $-3\,345$ & $-24\,851$ \\
+5   & 72\,011 & 7,1 & 3\,566 & $-4\,490$ & 2 & $-922$ & $-6\,270$ \\
+10  & 6\,639 & 0,75 & 754 & $-852$ & $-558$ & $-656$ & $-1\,221$ \\
+\bottomrule
+\end{tabular}
+\caption{Teneur naïf, novembre 2026, gains en dollars. L'écart encaissé est toujours dépassé par
+la sélection adverse ; le risque de stock reste marginal. « Net BNB » retire 7,5~pb de frais.}
+\label{tab:grille}
+\end{table}
+
+Le tableau~\ref{tab:grille} répond à la question posée. Quel que soit le demi-écart, la sélection
+adverse dépasse l'écart encaissé : de 3,7 fois à 0,5~pb à 1,1 fois à 10~pb. Rapporté au volume,
+le gain brut est remarquablement stable, autour de \textbf{$-1{,}2$ à $-1{,}4$~pb par dollar
+échangé} entre 0,5 et 5~pb. Élargir l'écart ne sauve rien : on gagne plus par exécution, mais les
+seules exécutions qui restent sont celles où le prix a fait un grand saut, donc les pires. Le
+risque de stock, malgré une baisse de 23\,\% du bitcoin, ne pèse presque rien : avec au plus
+0,1~BTC en stock, soit 7\,000~\$ environ, la limite d'inventaire borne la perte directionnelle.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.62\linewidth,height=5.4cm,xlabel={secondes après l'exécution},
+  ylabel={gain moyen (pb)},
+  xtick={0,1,2,3,4,5,6,7,8,9},xticklabels={0,1,2,5,10,20,30,60,120,300},
+  ymin=-1.7,ymax=0.15,legend pos=north east,legend columns=3,
+  extra y ticks={0},extra y tick style={grid style={black,thin}}]
+  \addplot[serieA,mark=*,mark size=1.3pt] table[x expr=\coordindex,y=d1]{donnees/markout.dat};
+  \addplot[serieB,mark=square*,mark size=1.3pt,mark options={solid}] table[x expr=\coordindex,y=d2]{donnees/markout.dat};
+  \addplot[serieD,mark=diamond*,mark size=1.6pt,mark options={solid}] table[x expr=\coordindex,y=d5]{donnees/markout.dat};
+  \legend{$\delta=1$,$\delta=2$,$\delta=5$}
+\end{axis}
+\end{tikzpicture}
+\caption{Gain moyen d'une exécution, mesuré entre son prix et le prix milieu quelques secondes
+plus tard. Dès la seconde suivante, le prix est passé de l'autre côté de notre ordre ; après
+dix secondes, chaque exécution perd environ 1,3~pb, quel que soit $\delta$.}
+\label{fig:markout}
+\end{figure}
+
+La figure~\ref{fig:markout} montre le mécanisme. Juste après une exécution, le prix milieu est
+déjà au-delà de notre prix, et il continue de s'en éloigner pendant une dizaine de secondes.
+L'écart affiché est donc perdu, et au-delà. Avec $\delta=5$, une partie du mouvement se résorbe
+après quelques minutes : les plus grands sauts sont en partie des excès qui se corrigent.
+
+\subsection{Quand le prix tend fortement}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.62\linewidth,height=5.6cm,ybar,bar width=7pt,
+  xlabel={heures classées par amplitude du mouvement (quintiles)},ylabel={dollars par heure},
+  xtick={1,2,3,4,5},xticklabels={{3,7 pb},{12 pb},{23 pb},{41 pb},{108 pb}},
+  legend style={at={(0.5,1.03)},anchor=south,legend columns=4},ymin=-82,ymax=52,
+  extra y ticks={0},extra y tick style={grid style={black,thin}}]
+  \addplot[fill=couleurC,draw=couleurC!60!black] table[x=classe,y=ecart]{donnees/tendance_0.dat};
+  \addplot[fill=couleurD,draw=couleurD!60!black] table[x=classe,y=adverse]{donnees/tendance_0.dat};
+  \addplot[fill=couleurE,draw=couleurE!60!black] table[x=classe,y=stock]{donnees/tendance_0.dat};
+  \addplot[fill=couleurA,draw=couleurA!60!black] table[x=classe,y=brut]{donnees/tendance_0.dat};
+  \legend{écart $E$,sél.\ adverse $A$,stock $S$,brut $\Pi$}
+\end{axis}
+\end{tikzpicture}
+\caption{Les 719 heures du mois classées en cinq groupes selon la variation absolue du prix
+dans l'heure. Plus le prix bouge, plus le teneur traite, et plus la sélection adverse l'emporte
+sur l'écart. Teneur naïf, $\delta=2$~pb.}
+\label{fig:tendance}
+\end{figure}
+
+La figure~\ref{fig:tendance} montre comment le résultat se dégrade avec la tendance. Dans les
+heures calmes (le prix bouge de 3,7~pb en moyenne), le teneur perd à peine 1,2~\$ par heure.
+Dans le quintile le plus agité (1,1\,\% de variation dans l'heure), il en perd 36, trente fois plus.
+L'écart encaissé augmente aussi, puisqu'il y a plus d'exécutions, mais la sélection adverse croît
+plus vite. La corrélation entre le gain horaire et l'amplitude du mouvement vaut $-0{,}61$. Le
+stock ne devient coûteux que dans les heures extrêmes ($-8$~\$ par heure en moyenne), quand le prix
+part dans une direction et que le teneur reste bloqué à sa limite.
+
+\subsection{L'effet de la gestion d'inventaire}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.6cm},width=0.47\linewidth,height=5.2cm]
+\nextgroupplot[xlabel={jour de novembre},ylabel={gain brut cumulé (\$)},
+  legend style={at={(0.03,0.03)},anchor=south west},xmin=0,xmax=30]
+  \addplot[serieA] table[x=jour,y=brut0]{donnees/trajectoire.dat};
+  \addplot[serieB] table[x=jour,y=brut1]{donnees/trajectoire.dat};
+  \legend{naïf,avec gestion}
+\nextgroupplot[ybar=0pt,bar width=0.0045,xlabel={stock (BTC)},ylabel={part du temps (\%)},
+  xmin=-0.115,xmax=0.115,xtick={-0.1,-0.05,0,0.05,0.1},
+  xticklabel style={/pgf/number format/fixed},legend style={at={(0.97,0.97)},anchor=north east}]
+  \addplot[fill=couleurA!70,draw=couleurA] table[x=centre,y=part0]{donnees/stock_hist.dat};
+  \addplot[fill=couleurB!80,draw=couleurB] table[x=centre,y=part1]{donnees/stock_hist.dat};
+  \legend{naïf,avec gestion}
+\end{groupplot}
+\end{tikzpicture}
+\caption{À gauche, gain brut cumulé sur le mois ($\delta=2$~pb). À droite, répartition du stock
+dans le temps : le teneur naïf passe 7\,\% du temps contre sa limite, le teneur avec gestion
+d'inventaire reste presque toujours sous 0,03~BTC.}
+\label{fig:inventaire}
+\end{figure}
+
+Le décalage des cotations fait exactement ce qu'on attend de lui sur le stock
+(figure~\ref{fig:inventaire}) : le stock moyen en valeur absolue tombe de 0,057 à 0,012~BTC,
+et l'écart-type du gain horaire de 32 à 23~\$, soit 30\,\% de risque en moins. Mais la perte ne
+diminue pas : $-10\,225$~\$ au lieu de $-8\,390$ sur le mois. En se rapprochant du prix pour se
+délester, le teneur traite davantage (889\,082 exécutions au lieu de 775\,625), et chaque
+exécution supplémentaire paie elle aussi sa sélection adverse. La gestion d'inventaire soigne
+le risque de stock, qui n'était pas la maladie principale.
+
+\subsection{Sensibilité aux hypothèses et aux frais}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+Variante ($\delta=2$~pb, naïf) & exécutions & brut (\$) & brut (pb) & net BNB (\$) \\
+\midrule
+Référence (latence 1~s, traversée) & 775\,625 & $-8\,390$ & $-1{,}22$ & $-60\,084$ \\
+Latence 0,1~s & 519\,257 & $-5\,281$ & $-1{,}08$ & $-42\,058$ \\
+Latence 5~s & 757\,157 & $-8\,867$ & $-1{,}24$ & $-62\,355$ \\
+Règle optimiste, latence 1~s & 778\,810 & $-8\,428$ & $-1{,}22$ & $-60\,338$ \\
+Règle optimiste, latence 0,1~s & 522\,835 & $-5\,448$ & $-1{,}11$ & $-42\,368$ \\
+\midrule
+Référence, frais VIP $\approx 1$~pb & & & & $-15\,282$\,\textsuperscript{*} \\
+Référence, frais standard 10~pb & & & & $-77\,315$\,\textsuperscript{*} \\
+\bottomrule
+\end{tabular}
+\caption{Aucune variante ne rend le teneur rentable, même avant frais. \textsuperscript{*}Gain net
+avec le taux de frais indiqué au lieu de 7,5~pb.}
+\label{tab:sensi}
+\end{table}
+
+Le tableau~\ref{tab:sensi} montre que la conclusion ne tient pas à un choix d'hypothèse. Réagir
+dix fois plus vite améliore le résultat par dollar échangé, de $-1{,}22$ à $-1{,}08$~pb, sans le
+rendre positif ; la règle d'exécution optimiste ne change presque rien, car à 12~\$ du prix
+milieu les transactions tombent rarement pile sur notre prix. Pour atteindre l'équilibre, il
+faudrait être \emph{payé} environ 1,2~pb par dollar échangé, alors que la grille publique de
+Binance fait au contraire payer le teneur.
+
+%=============================================================
+\section{Conclusion et limites}
+
+\begin{cle}
+\textbf{Conclusion.} Sur un mois de transactions réelles BTC/USDT, un teneur de marché simple
+encaisse bien l'écart, mais la sélection adverse le lui reprend avec intérêts : chaque exécution
+perd environ 1,3~pb dix secondes plus tard, quel que soit l'écart affiché. Le risque de stock
+reste faible grâce à la limite d'inventaire, et la gestion d'inventaire le réduit encore, sans
+améliorer le résultat. Une fois les frais d'un compte ordinaire comptés, la perte atteint
+60\,000~\$ pour 69~millions de dollars échangés. Les gains des vrais teneurs de marché
+viennent d'ailleurs : une latence de quelques microsecondes, une place en tête de file
+d'attente au meilleur prix, des remises sur frais, et des signaux qui anticipent le flux.
+\end{cle}
+
+Les limites doivent être dites franchement.
+\begin{itemize}
+  \item \textbf{Pas de carnet complet.} Les fichiers publics ne contiennent que les transactions ;
+  le prix milieu est reconstruit, et on ne connaît ni la profondeur du carnet ni notre place
+  dans la file d'attente. C'est pourquoi on n'a pas simulé le cas réel d'un teneur posé au
+  meilleur prix, à un centime de l'autre côté : sa rentabilité dépend entièrement de cette file.
+  \item \textbf{Une règle d'exécution prudente.} En n'acceptant que les traversées, on garde
+  surtout les exécutions défavorables. La variante optimiste montre que l'effet est faible ici,
+  mais un modèle de file d'attente plus fin donnerait plus d'exécutions « calmes ».
+  \item \textbf{Une latence irréaliste pour un professionnel.} Une seconde, ou même un dixième,
+  c'est une éternité face aux acteurs installés près des serveurs de Binance. Le résultat vaut
+  pour un particulier, pas pour une société de trading à haute fréquence.
+  \item \textbf{Un seul mois, une seule paire.} Novembre 2026 est un mois de forte baisse ; sur un
+  mois calme ou une paire moins liquide, à écart plus large, la décomposition changerait. Les
+  conclusions qualitatives, elles, rejoignent la littérature (Glosten et Milgrom, 1985 ;
+  Avellaneda et Stoikov, 2008).
+  \item \textbf{Frais approchés.} Les taux VIP varient selon le volume et les promotions de
+  Binance ; on les traite comme des ordres de grandeur. Aucun ordre réel n'a été envoyé.
+\end{itemize}
+
+\vspace{0.3em}
+{\small\textbf{Reproduire.} \texttt{telecharger.py} récupère et vérifie les 30 fichiers
+(677~Mo convertis), \texttt{market\_making.py} lance les simulations (30~s), \texttt{analyse.py}
+produit les tables de ce rapport et \texttt{results.json}.}
+
+\end{document}

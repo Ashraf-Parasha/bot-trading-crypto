@@ -1,0 +1,7 @@
+donnees_brutes/
+tables/*.npz
+video/__pycache__/
+video/musique.wav
+__pycache__/
+rapport/*.aux
+rapport/*.log
