@@ -5,7 +5,7 @@ Finance de marché · microstructure · backtest haute fréquence · Python, Num
 
 ![Décomposition du gain du teneur de marché en novembre 2026](figures/decomposition_gain.png)
 
-📄 [Rapport PDF (7 pages)](rapport/rapport.pdf) · 🎬 Vidéo explicative : [français (6 min 12)](video/market_making_video_fr.mp4) · [English (5 min 43)](video/market_making_video_en.mp4)
+📄 [Rapport PDF (7 pages)](rapport/rapport.pdf) · 🎬 Vidéo explicative : [français (6 min 12)](video/market_making_video_fr.mp4) · [English (5 min 43)](video/market_making_video_en.mp4) · 🇬🇧 [Version anglaise de ce projet](https://github.com/Ashraf-Parasha/crypto-trading-bot)
 
 ## Problématique
 
