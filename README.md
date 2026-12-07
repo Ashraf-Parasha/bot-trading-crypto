@@ -1,11 +1,11 @@
 # Bot de trading crypto
 
 **Market making sur BTC/USDT : combien rapporte vraiment la tenue d'un carnet d'ordres ?**
-Finance de marché · microstructure · backtest haute fréquence · Python, NumPy, pandas, Numba, Manim
+Finance de marché · microstructure · simulation historique haute fréquence · Python, NumPy, pandas, Numba, Manim
 
 ![Décomposition du gain du teneur de marché en novembre 2026](figures/decomposition_gain.png)
 
-📄 [Rapport PDF (7 pages)](rapport/rapport.pdf) · 🎬 Vidéo explicative : [français (6 min 12)](video/market_making_video_fr.mp4) · [English (5 min 43)](video/market_making_video_en.mp4) · 🇬🇧 [Version anglaise de ce projet](https://github.com/Ashraf-Parasha/crypto-trading-bot)
+📄 [Rapport PDF (7 pages)](rapport/rapport.pdf) · 🎬 Vidéo explicative : [français (6 min 12)](video/market_making_video_fr.mp4) · [anglais (5 min 43)](video/market_making_video_en.mp4) · 🇬🇧 [Version anglaise de ce projet](https://github.com/Ashraf-Parasha/crypto-trading-bot)
 
 ## Problématique
 
@@ -84,12 +84,12 @@ python musique.py 375                          # nappe sonore synthétisée en N
 | Fichier | Rôle |
 |---|---|
 | `telecharger.py` | Téléchargement de l'archive Binance et vérification des sommes de contrôle |
-| `market_making.py` | Moteur de backtest (Numba), grille de demi-écarts, gestion d'inventaire |
-| `analyse.py` | Décomposition du gain, markouts, tables du rapport |
+| `market_making.py` | Moteur de simulation historique (Numba), grille de demi-écarts, gestion d'inventaire |
+| `analyse.py` | Décomposition du gain, courbes de markout, tables du rapport |
 | `figure_readme.py` | Figure d'en-tête du README |
 | `video/` | Vidéo explicative bilingue, sa scène et sa musique |
 | `rapport/` | Rapport de 7 pages et sa source LaTeX |
 
 ---
 
-Bilal Ashraf · Master Ingénierie Mathématique, Université Côte d'Azur
+Bilal Ashraf · Master en Ingénierie Mathématique, Université Côte d'Azur
